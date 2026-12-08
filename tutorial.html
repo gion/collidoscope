@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Collidoscope (web) — what it is and how to play it</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="A browser instrument inspired by Collidoscope: record any sound, pick a slice of it, and play it from a MIDI keyboard as a loop or as a granular cloud.">
+<style>
+  :root{--bg:#07080c;--panel:#0e1118;--line:#1d2230;--fg:#d8dce6;--dim:#7c8494;--acc:#ffb84d;--acc2:#4dd2ff;--pink:#ff6eaa}
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,sans-serif}
+  a{color:var(--acc)}
+  code,kbd,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+  kbd{display:inline-block;min-width:1.6em;text-align:center;padding:0 .4em;border:1px solid #2f3546;border-bottom-width:2px;border-radius:5px;background:#141823;font-size:.85em;color:#fff}
+  header{position:relative;height:min(78vh,640px);overflow:hidden;border-bottom:1px solid var(--line)}
+  #hero{position:absolute;inset:0;width:100%;height:100%}
+  .hero-text{position:absolute;left:0;right:0;bottom:0;padding:40px max(24px,calc(50% - 460px));background:linear-gradient(transparent,rgba(7,8,12,.92) 45%)}
+  h1{font:400 clamp(30px,5vw,54px)/1.1 ui-monospace,Menlo,monospace;letter-spacing:.28em;color:var(--acc);margin:0 0 14px}
+  .tag{font-size:clamp(17px,2.2vw,21px);max-width:680px;margin:0 0 22px;color:#e9ecf2}
+  .btn{display:inline-block;padding:10px 18px;border-radius:8px;border:1px solid #2f3546;background:#151821;color:var(--fg);text-decoration:none;font-weight:500;margin:0 8px 8px 0}
+  .btn.primary{background:var(--acc);color:#000;border-color:var(--acc)}
+  .btn:hover{border-color:var(--acc)}
+  nav{position:sticky;top:0;z-index:5;background:rgba(7,8,12,.9);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+  nav div{max-width:920px;margin:0 auto;padding:10px 24px;display:flex;gap:18px;flex-wrap:wrap;font-size:14px}
+  nav a{color:var(--dim);text-decoration:none} nav a:hover{color:var(--fg)}
+  main{max-width:920px;margin:0 auto;padding:10px 24px 80px}
+  section{padding:44px 0 8px;border-bottom:1px solid #12151e}
+  h2{font:500 13px ui-monospace,Menlo,monospace;letter-spacing:.22em;text-transform:uppercase;color:var(--acc);margin:0 0 6px}
+  h3{font-size:22px;margin:0 0 14px;font-weight:600}
+  p{margin:0 0 14px} .dim{color:var(--dim)}
+  ol.steps{counter-reset:s;list-style:none;padding:0;margin:0}
+  ol.steps li{counter-increment:s;position:relative;padding:0 0 16px 46px}
+  ol.steps li::before{content:counter(s);position:absolute;left:0;top:0;width:30px;height:30px;border-radius:50%;background:#151821;border:1px solid #2f3546;color:var(--acc);display:flex;align-items:center;justify-content:center;font:600 14px ui-monospace,Menlo,monospace}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:14px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px}
+  .card h4{margin:0 0 6px;font-size:17px}
+  .card p{font-size:15px;color:#bfc5d1;margin:0 0 12px}
+  .card .go{font-size:14px;text-decoration:none;font-weight:600}
+  .modes{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  @media (max-width:700px){.modes{grid-template-columns:1fr}}
+  .modes svg{width:100%;height:auto;display:block;background:#0b0e14;border-radius:8px;margin:6px 0 12px}
+  table{width:100%;border-collapse:collapse;font-size:15px}
+  th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{color:var(--dim);font-weight:500;font-size:13px}
+  td:first-child{white-space:nowrap;font-weight:600}
+  .k{font-family:ui-monospace,Menlo,monospace;color:var(--acc2);font-size:13px}
+  .rule{border-left:3px solid var(--acc);background:#121520;padding:12px 16px;border-radius:0 8px 8px 0;margin:16px 0}
+  .tagchip{display:inline-block;font:600 11px ui-monospace,Menlo,monospace;letter-spacing:.08em;padding:2px 7px;border-radius:4px;margin-right:6px;vertical-align:2px}
+  .t-loop{background:rgba(255,184,77,.15);color:var(--acc)} .t-grain{background:rgba(77,210,255,.15);color:var(--acc2)}
+  footer{max-width:920px;margin:0 auto;padding:30px 24px 60px;color:var(--dim);font-size:14px}
+</style>
+</head>
+<body>
+<header>
+  <canvas id="hero"></canvas>
+  <div class="hero-text">
+    <h1>COLLIDOSCOPE</h1>
+    <p class="tag">Record any sound, pick a slice of it, and play it from a keyboard — as a loop, or as a cloud of tiny grains you can stretch, freeze and scatter.</p>
+    <a class="btn primary" href="./">Open the instrument</a>
+    <a class="btn" href="#quick">60-second start</a>
+    <a class="btn" href="#recipes">Try a recipe</a>
+  </div>
+</header>
+<nav><div>
+  <a href="#quick">Quick start</a><a href="#modes">Loop vs grain</a><a href="#knobs">The controls</a><a href="#recipes">Recipes</a><a href="#pages">The four pages</a><a href="#keys">Keys &amp; MIDI</a><a href="#music">Making music</a><a href="#help">If something's off</a>
+</div></nav>
+
+<main>
+<section>
+  <h2>What it is</h2>
+  <h3>A sampler that lets you see the sound you're playing</h3>
+  <p>The waveform of your sound fills the screen. You select part of it, and every key you press plays that part — at the key's pitch. In <span class="tagchip t-grain">GRAIN</span> mode it is chopped into hundreds of tiny overlapping pieces (grains) that you watch light up as they play.</p>
+  <p class="dim">It is a browser version of <a href="https://collidoscope.io/" target="_blank" rel="noopener">Collidoscope</a>, a two-player granular instrument. Nothing to install. Your sounds stay in your browser.</p>
+  <p><b>You need:</b> Chrome or Edge on a computer (Safari has no MIDI support) · optionally a USB MIDI keyboard — the laptop keyboard works too · a microphone or audio interface if you want to record · <b>wired</b> headphones or speakers (Bluetooth adds a delay you will feel).</p>
+</section>
+
+<section id="quick">
+  <h2>Quick start</h2>
+  <h3>Your first sound in 60 seconds</h3>
+  <ol class="steps">
+    <li><a href="./">Open the instrument</a> and click anywhere. A demo sound loads.</li>
+    <li>Hold <kbd>A</kbd> on your laptop keyboard (or any key on a MIDI keyboard). You hear the highlighted part of the waveform, looping.</li>
+    <li>Drag on the waveform to select a different part. Drag inside the selection to move it, drag its edges to resize it.</li>
+    <li>Play <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> <kbd>F</kbd> <kbd>G</kbd> — the same slice at different pitches. <kbd>W</kbd> <kbd>E</kbd> <kbd>T</kbd> <kbd>Y</kbd> <kbd>U</kbd> are the black keys, <kbd>Z</kbd>/<kbd>X</kbd> change octave.</li>
+    <li>Press <kbd>R</kbd>, say or sing something, press <kbd>R</kbd> again. Now it's your sound.</li>
+    <li>Press <kbd>M</kbd> to switch to GRAIN mode and turn the knobs (or drag the sliders). Press <kbd>Space</kbd> to hold notes while you do.</li>
+  </ol>
+</section>
+
+<section id="modes">
+  <h2>Two ways to play a slice</h2>
+  <h3>LOOP or GRAIN</h3>
+  <div class="modes">
+    <div>
+      <span class="tagchip t-loop">LOOP · default</span>
+      <svg viewBox="0 0 400 120" aria-label="loop diagram">
+        <rect x="0" y="0" width="400" height="120" fill="#0b0e14"/>
+        <rect x="110" y="18" width="180" height="84" fill="rgba(255,184,77,.12)" stroke="#ffb84d"/>
+        <path id="wv1" fill="none" stroke="#3a4152" stroke-width="2"/>
+        <path d="M120 112 H280" stroke="#ffb84d" stroke-width="2" marker-end="url(#ar)"/>
+        <path d="M280 112 C300 112 300 8 200 8 C120 8 100 8 118 8" fill="none" stroke="#ffb84d" stroke-dasharray="4 4" opacity=".6"/>
+        <defs><marker id="ar" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M0 0 L8 4 L0 8z" fill="#ffb84d"/></marker></defs>
+      </svg>
+      <p>Each note plays the selection from start to end, then starts again, for as long as you hold it. Higher keys play it faster and higher, like a tape or a classic sampler. The loop point is crossfaded so it doesn't click.</p>
+      <p class="dim">Best for: turning a phrase into a riff, a vowel into a pad, a drum hit into a rhythm.</p>
+    </div>
+    <div>
+      <span class="tagchip t-grain">GRAIN</span>
+      <svg viewBox="0 0 400 120" aria-label="grain diagram" id="graindia">
+        <rect x="0" y="0" width="400" height="120" fill="#0b0e14"/>
+        <rect x="110" y="18" width="180" height="84" fill="rgba(77,210,255,.08)" stroke="#4dd2ff"/>
+      </svg>
+      <p>Each note fires many short grains (a few to a few hundred milliseconds each), each faded in and out, taken from around a moving playhead. Pitch and speed become independent: you can play a melody on a sound without speeding it up, stretch it, or freeze it on one moment.</p>
+      <p class="dim">Best for: drones, textures, time-stretching, shimmering clouds, glitches.</p>
+    </div>
+  </div>
+</section>
+
+<section id="knobs">
+  <h2>The controls</h2>
+  <h3>What every knob does</h3>
+  <p class="dim">The 8 knobs on a MIDI controller (CC 1–8) control one row of sliders at a time; switch rows with <kbd>[</kbd> <kbd>]</kbd> or the up/down buttons. When you switch, a knob doesn't jump: it eases the value toward where your hand is.</p>
+  <table>
+    <tr><th>Control</th><th>What it does</th><th>Try</th></tr>
+    <tr><td>Position <span class="k">K1</span></td><td>Moves the selection along the sound.</td><td>Sweep it slowly while holding a chord.</td></tr>
+    <tr><td>Width <span class="k">K2</span></td><td>How long the selection is. In LOOP it is the loop length.</td><td>Very short in LOOP = a buzzing tone.</td></tr>
+    <tr><td>Grain <span class="k">K3</span></td><td><span class="tagchip t-grain">GRAIN</span> Length of each grain — not of the selection.</td><td>10 ms = buzzy, 100 ms = natural, 300 ms = smeared.</td></tr>
+    <tr><td>Density <span class="k">K4</span></td><td><span class="tagchip t-grain">GRAIN</span> Grains per second, per note.</td><td>Low = a stutter, high = a dense cloud.</td></tr>
+    <tr><td>Scan <span class="k">K5</span></td><td><span class="tagchip t-grain">GRAIN</span> How fast the playhead moves through the selection. 1× = normal, 0 = frozen, negative = backwards.</td><td>0.2× = slow-motion without changing pitch.</td></tr>
+    <tr><td>Spread <span class="k">K6</span></td><td><span class="tagchip t-grain">GRAIN</span> How far from the playhead grains may start (and how wide in stereo).</td><td>100% = grains from anywhere in the selection.</td></tr>
+    <tr><td>Release <span class="k">K7</span></td><td>How long a note keeps sounding after you let go.</td><td>4 s+ for ambient tails.</td></tr>
+    <tr><td>Volume <span class="k">K8</span></td><td>Level of the instrument.</td><td></td></tr>
+    <tr><td>Attack</td><td>How slowly a note fades in.</td><td>1 s = swells.</td></tr>
+    <tr><td>Pitch jitter</td><td><span class="tagchip t-grain">GRAIN</span> Random detune per grain.</td><td>0.2 = chorus, 2+ = chaos.</td></tr>
+    <tr><td>Reverse</td><td>Share of grains played backwards. In LOOP, above 50% plays the loop backwards.</td><td></td></tr>
+    <tr><td>Root</td><td>The key that plays the sound at its original pitch. <b>Detect root</b> finds it for you, so chords sound in tune.</td><td>Select a steady note, then Detect.</td></tr>
+    <tr><td>Low / High cut</td><td>Filters. Cut lows so it sits under a band's bass.</td><td></td></tr>
+    <tr><td>Delay, Reverb</td><td>Echo and space. With <b>Sync</b> on, delay times follow the tempo (1/8, dotted 1/8…).</td><td></td></tr>
+  </table>
+  <div class="rule"><b>The one rule of GRAIN mode:</b> Grain × Density = how many grains overlap. Below 1 you hear gaps (a pulsing “wom-wom-wom”). Around 2–4 it's smooth. Above 10 it's a cloud. E.g. Grain 100 ms needs Density ~30 to sound continuous.</div>
+  <p><b>Sync</b> (<kbd>N</kbd>) locks grains to a tempo: Density becomes a note value (1/8, 1/16…) and Scan becomes “one pass every 1/2/4/8/16 beats”. Tap the tempo with <kbd>B</kbd>, or send MIDI clock from a DAW or drum machine.</p>
+</section>
+
+<section id="recipes">
+  <h2>Recipes</h2>
+  <h3>Open the instrument already set up — then just hold a key</h3>
+  <div class="grid">
+    <div class="card"><h4>Loop</h4><p>The selection plays start to end, over and over, pitched by the key. The default.</p><a class="go" href="./#try=loop">Try it →</a></div>
+    <div class="card"><h4>Slow-motion</h4><p>The sound moves at a fifth of its speed but keeps its pitch. Play chords on it.</p><a class="go" href="./#try=stretch">Try it →</a></div>
+    <div class="card"><h4>Freeze</h4><p>One instant held forever — a drone made of a single moment. Move Position slowly.</p><a class="go" href="./#try=freeze">Try it →</a></div>
+    <div class="card"><h4>Cloud</h4><p>Grains from everywhere, detuned and wide, with a long reverb tail.</p><a class="go" href="./#try=cloud">Try it →</a></div>
+    <div class="card"><h4>Glitch tone</h4><p>Tiny grains from a tiny slice fuse into a new buzzy, pitched tone.</p><a class="go" href="./#try=glitch">Try it →</a></div>
+    <div class="card"><h4>Tape reverse</h4><p>Scan runs backwards and every grain is reversed.</p><a class="go" href="./#try=tape">Try it →</a></div>
+    <div class="card"><h4>Rhythmic pulse</h4><p>Grains on 1/16 notes at 120 bpm, a dotted-eighth echo. Tap your own tempo with B.</p><a class="go" href="./#try=pulse">Try it →</a></div>
+  </div>
+  <p class="dim" style="margin-top:14px">Recipes use the demo sound. Record your own with <kbd>R</kbd> after opening one — the settings stay.</p>
+</section>
+
+<section id="pages">
+  <h2>The four pages</h2>
+  <h3>Same engine, four ways to use it</h3>
+  <div class="grid">
+    <div class="card"><h4>Single</h4><p>One sound, full screen. The place to learn, experiment and perform. Presets 1–8 on number keys.</p><a class="go" href="./">Open →</a></div>
+    <div class="card"><h4>Multitrack</h4><p>Four sounds stacked. Switch tracks with <kbd>Tab</kbd> or ◀ ▶ and play them on top of each other. <b>Cut</b> (<kbd>C</kbd>) keeps only the selection.</p><a class="go" href="multi.html">Open →</a></div>
+    <div class="card"><h4>Song</h4><p>Two tracks on a timeline of sections. Hold a chord, capture it into a section with <kbd>V</kbd>, and let the song switch between them on the bar.</p><a class="go" href="song.html">Open →</a></div>
+    <div class="card"><h4>Studio</h4><p>A whole generated song — drums, bass, chords, melody — where the chords and melody are played by your two sounds. Change chords, sections and sounds; export a WAV.</p><a class="go" href="studio.html">Open →</a></div>
+  </div>
+</section>
+
+<section id="keys">
+  <h2>Keys &amp; MIDI</h2>
+  <h3>Everything has a shortcut</h3>
+  <div class="grid">
+    <div class="card"><h4>Computer keyboard</h4>
+      <p class="mono" style="font-size:13px;line-height:2">
+      <kbd>A</kbd>–<kbd>;</kbd> notes · <kbd>W</kbd><kbd>E</kbd><kbd>T</kbd><kbd>Y</kbd><kbd>U</kbd><kbd>O</kbd><kbd>P</kbd> black keys<br>
+      <kbd>Z</kbd>/<kbd>X</kbd> octave · <kbd>Space</kbd> hold · <kbd>Enter</kbd> play at original pitch<br>
+      <kbd>M</kbd> loop / grain · <kbd>R</kbd> record · <kbd>Esc</kbd> stop everything<br>
+      <kbd>[</kbd> <kbd>]</kbd> knob row · <kbd>1</kbd>–<kbd>8</kbd> preset · <kbd>Shift</kbd>+<kbd>1</kbd>–<kbd>8</kbd> save · <kbd>0</kbd> reset<br>
+      <kbd>N</kbd> sync · <kbd>B</kbd> tap tempo · <kbd>H</kbd> hide panel · <kbd>F</kbd> fullscreen</p></div>
+    <div class="card"><h4>MIDI keyboard</h4>
+      <p style="font-size:14px">Any USB MIDI keyboard plays notes. Knobs sending <b>CC 1–8</b> control the current row; the sustain pedal toggles hold; pitch bend bends ±2 semitones.</p>
+      <p style="font-size:14px">On an <b>M-Audio Axiom AIR Mini 32</b>: ⏵ play original · ⏺ record · ⏹ stop · ▲▼ knob row · ● tap tempo · pads = presets (hold ⏹ + pad to save).</p>
+      <p class="dim" style="font-size:13px">Only the tab you used last listens to the controller — click a tab to take it over.</p></div>
+  </div>
+</section>
+
+<section id="music">
+  <h2>Making music with it</h2>
+  <h3>Ideas that work</h3>
+  <ul>
+    <li><b>Sample the band, live.</b> Record a line of the singer or a guitar chord during the first verse, then play it back frozen under the bridge or the outro.</li>
+    <li><b>A whole song from one recording.</b> Record one phrase. Cut a long vowel for chords and a short syllable for a melody (multitrack or studio).</li>
+    <li><b>Transitions.</b> A frozen drone in the key of the next song covers tuning and the gap between songs.</li>
+    <li><b>Build-ups.</b> Raise Density and Pitch jitter over a few bars, then stop everything for one beat.</li>
+    <li><b>Make it visible.</b> Put the screen in front of the audience — the grains are half the show.</li>
+  </ul>
+</section>
+
+<section id="help">
+  <h2>If something's off</h2>
+  <h3>Common fixes</h3>
+  <table>
+    <tr><td>No sound</td><td>Click the page first (browsers start audio only after a click). Check the output device in your system settings.</td></tr>
+    <tr><td>MIDI not found</td><td>Use Chrome or Edge, allow MIDI when asked, plug the keyboard in before opening the page or reload.</td></tr>
+    <tr><td>Notes feel late</td><td>Use wired headphones or an audio interface — Bluetooth adds 150–250 ms. The current latency is shown top left.</td></tr>
+    <tr><td>Old sounds play too</td><td>Another Collidoscope tab is open. Close it, or click this one to give it the controller.</td></tr>
+    <tr><td>Recording has the app in it</td><td>Keep <b>🔇 while rec</b> on (default) when using speakers; turn it off only with headphones.</td></tr>
+    <tr><td>Chords sound out of tune</td><td>Select a steady part of the sound and press <b>Detect root</b>.</td></tr>
+  </table>
+</section>
+</main>
+<footer>Inspired by <a href="https://collidoscope.io/" target="_blank" rel="noopener">Collidoscope</a>. Built with the Web Audio and Web MIDI APIs — everything runs in your browser. <a href="./">Open the instrument →</a></footer>
+
+<script>
+// hero: a waveform, a selection and grains drifting through it
+(() => {
+  const cv = document.getElementById('hero'), g = cv.getContext('2d');
+  let W, H, dpr, wave = [];
+  function resize() {
+    dpr = devicePixelRatio || 1; W = cv.width = cv.offsetWidth * dpr; H = cv.height = cv.offsetHeight * dpr;
+    wave = []; const n = Math.floor(W / (3 * dpr));
+    for (let i = 0; i < n; i++) { const x = i / n; const env = Math.pow(Math.sin(Math.PI * x), 0.6) * (0.55 + 0.45 * Math.sin(x * 23) * Math.sin(x * 7.3)); wave.push(Math.abs(env) * (0.6 + 0.4 * Math.random())); }
+  }
+  addEventListener('resize', resize); resize();
+  const grains = []; let t0 = performance.now();
+  function frame(now) {
+    requestAnimationFrame(frame);
+    const t = (now - t0) / 1000, mid = H * 0.3, amp = H * 0.22;
+    const selA = 0.36 + 0.12 * Math.sin(t * 0.15), selW = 0.16 + 0.05 * Math.sin(t * 0.23);
+    g.globalCompositeOperation = 'source-over'; g.fillStyle = '#07080c'; g.fillRect(0, 0, W, H);
+    g.fillStyle = 'rgba(255,184,77,0.07)'; g.fillRect(selA * W, mid - amp - 10 * dpr, selW * W, 2 * amp + 20 * dpr);
+    const cw = W / wave.length;
+    wave.forEach((a, i) => { const f = i / wave.length, inn = f >= selA && f <= selA + selW;
+      g.fillStyle = inn ? '#e8d3a8' : '#262b37'; g.fillRect(i * cw, mid - a * amp, Math.max(1, cw - dpr), 2 * a * amp); });
+    g.fillStyle = '#ffb84d'; g.fillRect(selA * W - dpr, mid - amp - 10 * dpr, 2 * dpr, 2 * amp + 20 * dpr); g.fillRect((selA + selW) * W - dpr, mid - amp - 10 * dpr, 2 * dpr, 2 * amp + 20 * dpr);
+    if (Math.random() < 0.6) grains.push({ x: selA + Math.random() * selW, age: 0, dur: 0.25 + Math.random() * 0.5 });
+    g.globalCompositeOperation = 'lighter';
+    for (let i = grains.length - 1; i >= 0; i--) {
+      const gr = grains[i]; gr.age += 1 / 60; const k = gr.age / gr.dur; if (k >= 1) { grains.splice(i, 1); continue; }
+      const w = Math.sin(Math.PI * k), x = gr.x * W, h = w * amp * 0.9;
+      g.fillStyle = `rgba(77,210,255,${0.12 + 0.5 * w})`; g.fillRect(x - 1.5 * dpr, mid - h, 3 * dpr, 2 * h);
+      g.fillStyle = `rgba(200,240,255,${0.45 * w})`; g.beginPath(); g.arc(x, mid, (2 + 5 * w) * dpr, 0, Math.PI * 2); g.fill();
+    }
+  }
+  requestAnimationFrame(frame);
+  // small diagrams
+  const wv = []; for (let i = 0; i <= 100; i++) { const x = i * 4; wv.push(`${i ? 'L' : 'M'}${x} ${60 + Math.sin(i * 0.9) * 26 * Math.sin(Math.PI * i / 100)}`); }
+  document.getElementById('wv1').setAttribute('d', wv.join(' '));
+  const gd = document.getElementById('graindia'), NS = 'http://www.w3.org/2000/svg';
+  const base = document.createElementNS(NS, 'path'); base.setAttribute('d', wv.join(' ')); base.setAttribute('fill', 'none'); base.setAttribute('stroke', '#3a4152'); base.setAttribute('stroke-width', '2'); gd.appendChild(base);
+  for (let i = 0; i < 14; i++) {
+    const x = 118 + i * 12 + (i % 3) * 3, w = 34, p = document.createElementNS(NS, 'path');
+    p.setAttribute('d', `M${x} 100 Q${x + w / 2} ${30 + (i % 4) * 8} ${x + w} 100`); p.setAttribute('fill', 'rgba(77,210,255,.10)'); p.setAttribute('stroke', '#4dd2ff'); p.setAttribute('stroke-opacity', '.6');
+    gd.appendChild(p);
+  }
+})();
+</script>
+</body>
+</html>

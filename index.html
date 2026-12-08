@@ -50,7 +50,8 @@ keys: A W S E D F T G Y H U J K O L P ; = notes · Z/X octave
 M grain/loop mode · R record · SPACE hold · ESC panic · B tap tempo · N sync on/off
 1–8 load preset · SHIFT+1–8 save · 0 reset · [ ] knob page · H hide · F fullscreen
 ENTER play original pitch
-Axiom: ▲▼ knob page · ● tap · ⏺ rec · ⏵ play original · ⏹ panic · pedal = hold · pad = preset · ⏹ held + pad = save</div>
+Axiom: ▲▼ knob page · ● tap · ⏺ rec · ⏵ play original · ⏹ panic · pedal = hold · pad = preset · ⏹ held + pad = save
+<a href="tutorial.html" style="pointer-events:auto;color:var(--acc);text-decoration:none">? tutorial &amp; recipes</a> · <a href="multi.html" style="pointer-events:auto;color:var(--dim)">multitrack</a> · <a href="song.html" style="pointer-events:auto;color:var(--dim)">song</a> · <a href="studio.html" style="pointer-events:auto;color:var(--dim)">studio</a></div>
 
 <div id="panel">
   <div id="groups" style="display:flex;flex-direction:column;gap:6px"></div>
@@ -879,7 +880,26 @@ function hud() {
     `mode   <b>${P.mode ? 'LOOP' : 'GRAIN'}</b>   tempo  <b>${P.bpm.toFixed(1)} bpm</b> (${tempoSrc})  sync <b>${sync ? 'ON' : 'off'}</b>  hold <b>${hold ? 'ON' : 'off'}</b>  play <b>${playing ? 'ON' : 'off'}</b>  oct <b>${octave >= 0 ? '+' : ''}${octave / 12}</b>  latency <b>${ctx ? lat.toFixed(1) + 'ms' : '—'}</b>` +
     (recording ? `\n<span class="r">● REC ${(ctx.currentTime - recT0).toFixed(1)}s / ${MAX_REC}s</span>` : '');
 }
-setPage(0); renderSlots(); renderMode(); frame();
+// ---------- recipes: index.html#try=<name> opens the instrument with a ready-made setting (used by the tutorial) ----------
+const RECIPES = {
+  loop:    { mode: 1, start: 0.3, len: 0.15 },
+  stretch: { mode: 0, start: 0.1, len: 0.6, size: 0.12, density: 30, speed: 0.15, spread: 0.03 },
+  freeze:  { mode: 0, start: 0.55, len: 0.02, size: 0.18, density: 45, speed: 0, spread: 0.25, release: 3, rmix: 0.5 },
+  cloud:   { mode: 0, start: 0.2, len: 0.5, size: 0.22, density: 80, spread: 1, jitter: 0.3, width: 1, release: 4, rmix: 0.6 },
+  glitch:  { mode: 0, start: 0.42, len: 0.004, size: 0.012, density: 120, speed: 0, spread: 0.1 },
+  tape:    { mode: 0, start: 0.2, len: 0.5, size: 0.1, density: 30, speed: -1, reverse: 1, spread: 0.02 },
+  pulse:   { mode: 0, sync: true, start: 0.3, len: 0.25, size: 0.07, density: fromNorm(PM.density, 5 / 8), speed: 0.06 + 3 / 4 * 1.94, dmix: 0.3, dtime: fromNorm(PM.dtime, 0.5) },
+};
+function recipeFromHash() { const m = location.hash.match(/try=([a-z]+)/); return m && RECIPES[m[1]] ? m[1] : null; }
+function applyRecipe(name) {
+  const r = RECIPES[name]; if (!r) return;
+  applyAll({ ...DEFAULTS, ...r }, !!r.sync); curSlot = null; renderSlots();
+  lastMsg = `recipe "${name}" — hold a key (A S D F …) or a chord on your keyboard`;
+}
+addEventListener('hashchange', () => { const r = recipeFromHash(); if (r && ctx) applyRecipe(r); });
+setPage(0); renderSlots(); renderMode();
+{ const r = recipeFromHash(); if (r) { applyRecipe(r); lastMsg = `recipe "${r}" ready — click to start, then hold a key`; } }
+frame();
 </script>
 </body>
 </html>
