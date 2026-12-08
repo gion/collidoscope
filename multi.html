@@ -25,6 +25,7 @@
   .ctl label .v{color:var(--fg)}
   .ctl label i{color:var(--acc2);font-style:normal}
   .ctl.locked label .v{color:var(--acc)}
+  .ctl.na{opacity:.3}
   input[type=range]{width:100%;accent-color:var(--acc);margin:3px 0 0}
   button,select{background:#151821;color:var(--fg);border:1px solid #2a2f3d;border-radius:6px;padding:5px 9px;font:inherit;cursor:pointer}
   select{max-width:200px}
@@ -51,7 +52,7 @@
 <div id="hud"></div>
 <div id="help">click a lane = select track · drag = select region · drag inside = move · edges = resize
 keys: A W S E D F T G Y H U J K O L P ; = notes · Z/X octave · TAB / SHIFT+TAB = next / prev track
-C cut track to selection · BACKSPACE undo cut · R record (into current track) · ENTER play current track · SPACE hold · ESC panic (all tracks)
+C cut track to selection · BACKSPACE undo cut · I loop/grain mode · R record (into current track) · ENTER play current track · SPACE hold · ESC panic (all tracks)
 B tap · N sync · 1–8 load scene · SHIFT+1–8 save · 0 reset track · [ ] knob page · H hide · F fullscreen
 Axiom: ◀ ▶ track · ▲▼ knob page · ⏵ play track · ⏺ rec · ⏹ panic all · ● tap · pad = scene · pedal = hold
 <i>italic</i> controls are shared by all tracks, the rest are per track</div>
@@ -73,6 +74,7 @@ Axiom: ◀ ▶ track · ▲▼ knob page · ⏵ play track · ⏺ rec · ⏹ pan
     <div class="sep"></div>
     <button id="bSync">Sync</button>
     <button id="bTap">Tap</button>
+    <button id="bMode" title="GRAIN = granular cloud · LOOP = plays the selection start → end, over and over (I)">Mode: LOOP</button>
     <button id="bPlay" title="play the current track's selection at its original pitch, latched">▶ Play</button>
     <button id="bHold">Hold</button>
     <button id="bPanic">Panic</button>
@@ -98,7 +100,7 @@ class Granular extends AudioWorkletProcessor {
   constructor() {
     super();
     this.buf = null; this.len = 0;
-    this.p = { start: 0.3, len: 0.15, size: 0.08, density: 25, speed: 1, spread: 0.02, release: 0.8, gain: 0.7,
+    this.p = { mode: 1, start: 0.3, len: 0.15, size: 0.08, density: 25, speed: 1, spread: 0.02, release: 0.8, gain: 0.7,
                attack: 0.02, jitter: 0, reverse: 0, width: 0.5, root: 60, bend: 0,
                sync: false, period: 0, loop: 0, origin: 0 };
     this.voices = []; this.grains = []; this.maxGrains = 240; this.blocks = 0;
@@ -150,7 +152,7 @@ class Granular extends AudioWorkletProcessor {
       if (v.state === 'a') { v.env = Math.min(1, v.env + aInc); if (v.env >= 1) v.state = 's'; }
       else if (v.state === 'r') v.env = Math.max(0, v.env - rInc);
       v.env1 = v.env;
-      const active = v.env0 > 0.0005 || v.state !== 'r';
+      const active = (v.env0 > 0.0005 || v.state !== 'r') && p.mode !== 1;   // LOOP mode spawns no grains
       if (synced) {                                   // grains on the tempo grid
         const rel = currentFrame - p.origin;
         let t = Math.ceil(rel / p.period) * p.period - rel;
@@ -184,6 +186,23 @@ class Granular extends AudioWorkletProcessor {
       g.pos = pos; g.age = age;
       g.w = age > 0 && age < g.dur ? HANN[(age * wk) | 0] * v.env * g.amp : 0;
       if (age >= g.dur) { gs[gi] = gs[gs.length - 1]; gs.pop(); }
+    }
+    if (p.mode === 1) {   // LOOP: each note plays the selection start → end, over and over, like a classic sampler
+      const rs = p.start * len, rlen = Math.max(256, p.len * len), xf = Math.min(rlen * 0.25, sr * 0.012), span = rlen - xf;
+      const rev = p.reverse >= 0.5, g0 = p.gain * 0.7;
+      const rd = x => { const q = rev ? rs + rlen - 1 - x : rs + x; if (q < 0 || q >= len - 1) return 0; const ip = q | 0, f = q - ip; return buf[ip] + (buf[ip + 1] - buf[ip]) * f; };
+      for (const v of this.voices) {
+        const rate = Math.pow(2, v.note < 0 ? 0 : (v.note - p.root) / 12) * bendF;   // pitch and speed change together
+        const e0 = v.env0, de = (v.env1 - v.env0) / n, k = v.vel * g0;
+        let x = v.lp || 0; if (x >= rlen) x = xf + ((x - xf) % span);
+        for (let i = 0; i < n; i++) {
+          let s = rd(x);
+          if (x > span) { const t = (x - span) / xf; s = s * (1 - t) + rd(x - span) * t; }   // short crossfade at the loop point, no click
+          s *= k * (e0 + de * i); L[i] += s * 0.8; R[i] += s * 0.8;
+          x += rate; if (x >= rlen) x -= span;
+        }
+        v.lp = x; v.ph = (rev ? rlen - x : x) / rlen;
+      }
     }
     for (let i = 0; i < n; i++) { L[i] = Math.tanh(L[i]); if (R !== L) R[i] = Math.tanh(R[i]); }
 
@@ -269,7 +288,7 @@ const BEND_RANGE = 2, MAX_REC = 30, PAD_BASE = 36;
 
 // ---------- tracks ----------
 const tracks = Array.from({ length: NT }, (_, i) => ({
-  i, P: { ...TDEF }, sample: null, peaks: null, node: null, hp: null, lp: null, dSend: null, rSend: null,
+  i, P: { ...TDEF, mode: 1 }, sample: null, peaks: null, node: null, hp: null, lp: null, dSend: null, rSend: null,
   viz: { g: new Float32Array(0), v: new Float32Array(0) }, playing: false,
 }));
 let cur = 0;
@@ -341,7 +360,16 @@ function updateUI(id) {
   u.val.textContent = p.fmt(val(id)) + (locked ? ` ⇢${Math.round(t.ghost * 100)}` : '');
 }
 const updateAll = () => PARAMS.forEach(p => updateUI(p.id));
+// GRAIN = granular cloud · LOOP = the selection plays start → end continuously (per track)
+const GRAIN_ONLY = ['size', 'density', 'speed', 'spread', 'jitter', 'width'];
+function renderMode() {
+  const b = $('bMode'); if (!b) return;
+  b.textContent = T().P.mode ? 'Mode: LOOP' : 'Mode: GRAIN'; b.classList.toggle('on', !!T().P.mode);
+  GRAIN_ONLY.forEach(id => ui[id] && ui[id].d.classList.toggle('na', !!T().P.mode));
+}
+function setMode(m) { T().P.mode = m; renderMode(); pushParams(T()); lastMsg = `T${cur + 1}: ` + (m ? 'LOOP mode — each note plays the selection start → end' : 'GRAIN mode'); }
 function renderTrackUI() {
+  renderMode();
   document.querySelectorAll('.tbtn').forEach((b, i) => {
     b.classList.toggle('on', i === cur);
     b.classList.toggle('play', tracks[i].playing);
@@ -436,6 +464,7 @@ function applyScene(sc) {
     const src = sc.tracks ? sc.tracks[i] : TDEF;
     for (const p of PARAMS.filter(p => !p.g)) if (src && src[p.id] != null) t.P[p.id] = Math.min(p.max, Math.max(p.min, src[p.id]));
     t.P.start = Math.min(t.P.start, 1 - t.P.len);
+    if (src && src.mode != null) t.P.mode = src.mode;
     PARAMS.forEach(p => applyFx(p.id, t));
   });
   lockAll(); updateAll(); pushAll();
@@ -816,6 +845,7 @@ addEventListener('keydown', async e => {
     case ' ': e.preventDefault(); setHold(!hold); break;
     case 'escape': panic(); break;
     case 'enter': togglePlay(); break;
+    case 'i': setMode(T().P.mode ? 0 : 1); break;
     case 'c': cutToSelection(); break;
     case 'backspace': undoCut(); break;
     case 'h': $('panel').classList.toggle('hidden'); $('help').classList.toggle('hidden'); break;
@@ -836,6 +866,7 @@ $('bTap').onclick = tap;
 $('bPlay').onclick = togglePlay;
 $('bHold').onclick = () => setHold(!hold);
 $('bPanic').onclick = panic;
+$('bMode').onclick = () => setMode(T().P.mode ? 0 : 1);
 $('bReset').onclick = resetTrack;
 $('bCut').onclick = cutToSelection;
 $('bUndo').onclick = undoCut;
@@ -980,7 +1011,7 @@ function hud() {
     `<b>COLLIDOSCOPE</b> · multitrack\n` +
     `midi   <b>${midiNames.length ? (midiActive ? '' : '⏸ other tab · ') + midiNames.join(', ') : 'no device'}</b>\n` +
     `last   <b>${lastMsg}</b>\n` +
-    `track  <span class="a">T${cur + 1}</span>  sample <b>${len}</b>  root <b>${noteName(t.P.root)}</b>   knobs <span class="a">page ${page + 1} · ${PAGES[page]}</span>   scene <b>${curSlot != null ? curSlot + 1 : '—'}</b>\n` +
+    `track  <span class="a">T${cur + 1} · ${t.P.mode ? 'LOOP' : 'GRAIN'}</span>  sample <b>${len}</b>  root <b>${noteName(t.P.root)}</b>   knobs <span class="a">page ${page + 1} · ${PAGES[page]}</span>   scene <b>${curSlot != null ? curSlot + 1 : '—'}</b>\n` +
     `tempo  <b>${G.bpm.toFixed(1)} bpm</b> (${tempoSrc})  sync <b>${sync ? 'ON' : 'off'}</b>  hold <b>${hold ? 'ON' : 'off'}</b>  oct <b>${octave >= 0 ? '+' : ''}${octave / 12}</b>  grains <b>${grains}</b>  latency <b>${ctx ? lat.toFixed(1) + 'ms' : '—'}</b>` +
     (recording ? `\n<span class="r">● REC → T${recTrack + 1}  ${(ctx.currentTime - recT0).toFixed(1)}s / ${MAX_REC}s</span>` : '');
 }

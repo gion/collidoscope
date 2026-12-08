@@ -91,7 +91,7 @@ class Granular extends AudioWorkletProcessor {
   constructor() {
     super();
     this.buf = null; this.len = 0;
-    this.p = { mode: 0, start: 0.3, len: 0.15, size: 0.08, density: 25, speed: 1, spread: 0.02, release: 0.8, gain: 0.7,
+    this.p = { mode: 1, start: 0.3, len: 0.15, size: 0.08, density: 25, speed: 1, spread: 0.02, release: 0.8, gain: 0.7,
                attack: 0.02, jitter: 0, reverse: 0, width: 0.5, root: 60, bend: 0,
                sync: false, period: 0, loop: 0, origin: 0 };
     this.voices = []; this.grains = []; this.maxGrains = 360; this.blocks = 0;
@@ -273,7 +273,7 @@ const PARAMS = [
 PARAMS.forEach((p, i) => { p.page = Math.floor(i / 8); p.slot = i % 8; });
 const PM = Object.fromEntries(PARAMS.map(p => [p.id, p]));
 const DEFAULTS = Object.fromEntries(PARAMS.map(p => [p.id, p.def]));
-const P = { ...DEFAULTS, mode: 0 };   // mode 0 = GRAIN, 1 = LOOP
+const P = { ...DEFAULTS, mode: 1 };   // mode 1 = LOOP (default), 0 = GRAIN
 const BEND_RANGE = 2, MAX_REC = 30, PAD_BASE = 36;   // PAD_BASE: note number of Axiom pad 1 (channel 10)
 
 function toNorm(p, v) {
@@ -745,7 +745,7 @@ addEventListener('keydown', async e => {
     case 'enter': togglePlay(); break;
     case 'h': $('panel').classList.toggle('hidden'); $('help').classList.toggle('hidden'); break;
     case 'f': toggleFull(); break;
-    case 'm': setMode(P.mode ? 0 : 1); break;
+    case 'm': case 'i': setMode(P.mode ? 0 : 1); break;
   }
 });
 addEventListener('keyup', e => { const k = e.key.toLowerCase(); if (keyNotes[k] != null) { noteOff(keyNotes[k]); delete keyNotes[k]; } });
