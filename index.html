@@ -26,6 +26,7 @@
   .ctl label i{color:var(--acc2);font-style:normal}
   .ctl.locked label .v{color:var(--acc)}
   .ctl.na{opacity:.3}
+  button.na{opacity:.35}
   input[type=range]{width:100%;accent-color:var(--acc);margin:3px 0 0}
   button,select{background:#151821;color:var(--fg);border:1px solid #2a2f3d;border-radius:6px;padding:5px 9px;font:inherit;cursor:pointer}
   select{max-width:200px}
@@ -65,6 +66,7 @@ Axiom: ▲▼ knob page · ● tap · ⏺ rec · ⏵ play original · ⏹ panic 
     <div class="sep"></div>
     <button id="bSync">Sync</button>
     <button id="bTap">Tap</button>
+    <button id="bKeep" title="LOOP only — TAPE: higher keys play faster · FIXED: every key keeps the original length">Time: TAPE</button>
     <button id="bMode" title="GRAIN = granular cloud · LOOP = plays the selection start → end, over and over (M)">Mode: GRAIN</button>
     <button id="bPlay" title="play the selection at its original pitch, latched (Axiom ⏵ / Enter)">▶ Play</button>
     <button id="bHold">Hold</button>
@@ -92,7 +94,7 @@ class Granular extends AudioWorkletProcessor {
   constructor() {
     super();
     this.buf = null; this.len = 0;
-    this.p = { mode: 1, start: 0.3, len: 0.15, size: 0.08, density: 25, speed: 1, spread: 0.02, release: 0.8, gain: 0.7,
+    this.p = { mode: 1, keep: 0, start: 0.3, len: 0.15, size: 0.08, density: 25, speed: 1, spread: 0.02, release: 0.8, gain: 0.7,
                attack: 0.02, jitter: 0, reverse: 0, width: 0.5, root: 60, bend: 0,
                sync: false, period: 0, loop: 0, origin: 0 };
     this.voices = []; this.grains = []; this.maxGrains = 360; this.blocks = 0;
@@ -183,15 +185,33 @@ class Granular extends AudioWorkletProcessor {
       const rs = p.start * len, rlen = Math.max(256, p.len * len), xf = Math.min(rlen * 0.25, sr * 0.012), span = rlen - xf;
       const rev = p.reverse >= 0.5, g0 = p.gain * 0.7;
       const rd = x => { const q = rev ? rs + rlen - 1 - x : rs + x; if (q < 0 || q >= len - 1) return 0; const ip = q | 0, f = q - ip; return buf[ip] + (buf[ip + 1] - buf[ip]) * f; };
+      const wrap = x => x >= rlen ? xf + ((x - xf) % span) : x < 0 ? xf + span - ((xf - x) % span) : x;
+      const rdLoop = x => { x = wrap(x); let s = rd(x); if (x > span) { const t = (x - span) / xf; s = s * (1 - t) + rd(x - span) * t; } return s; };   // crossfaded loop point
       for (const v of this.voices) {
-        const rate = Math.pow(2, v.note < 0 ? 0 : (v.note - p.root) / 12) * bendF;   // pitch and speed change together
+        const rate = Math.pow(2, v.note < 0 ? 0 : (v.note - p.root) / 12) * bendF;
         const e0 = v.env0, de = (v.env1 - v.env0) / n, k = v.vel * g0;
-        let x = v.lp || 0; if (x >= rlen) x = xf + ((x - xf) % span);
-        for (let i = 0; i < n; i++) {
-          let s = rd(x);
-          if (x > span) { const t = (x - span) / xf; s = s * (1 - t) + rd(x - span) * t; }   // short crossfade at the loop point, no click
-          s *= k * (e0 + de * i); L[i] += s * 0.8; R[i] += s * 0.8;
-          x += rate; if (x >= rlen) x -= span;
+        let x = wrap(v.lp || 0);
+        if (!p.keep) {            // TAPE: pitch and speed change together
+          for (let i = 0; i < n; i++) {
+            const s = rdLoop(x) * k * (e0 + de * i); L[i] += s * 0.8; R[i] += s * 0.8;
+            x = wrap(x + rate);
+          }
+        } else {                  // KEEP TIME: the loop keeps its length; pitch is shifted with overlapping windows
+          const G = Math.max(256, Math.min(Math.round(sr * 0.07), Math.floor(rlen / 2))), hop = G >> 2, wk = (WIN - 1) / G;
+          const ws = v.ws || (v.ws = []);
+          const nrm = Math.abs(rate - 1) < 0.003 ? 0.5 : 0.68;   // 4 Hann windows sum to 2; shifted windows add up less coherently
+          if (v.hopT == null) v.hopT = 0;
+          for (let i = 0; i < n; i++) {
+            if (--v.hopT <= 0) { ws.push({ pos: x, age: 0 }); v.hopT = hop; }
+            let s = 0;
+            for (let j = ws.length - 1; j >= 0; j--) {
+              const w = ws[j];
+              s += rdLoop(w.pos + w.age * rate) * HANN[(w.age * wk) | 0];
+              if (++w.age >= G) ws.splice(j, 1);
+            }
+            s *= nrm * k * (e0 + de * i); L[i] += s * 0.8; R[i] += s * 0.8;
+            x = wrap(x + 1);
+          }
         }
         v.lp = x; v.ph = (rev ? rlen - x : x) / rlen;
       }
@@ -274,7 +294,7 @@ const PARAMS = [
 PARAMS.forEach((p, i) => { p.page = Math.floor(i / 8); p.slot = i % 8; });
 const PM = Object.fromEntries(PARAMS.map(p => [p.id, p]));
 const DEFAULTS = Object.fromEntries(PARAMS.map(p => [p.id, p.def]));
-const P = { ...DEFAULTS, mode: 1 };   // mode 1 = LOOP (default), 0 = GRAIN
+const P = { ...DEFAULTS, mode: 1, keep: 0 };   // mode 1 = LOOP (default), 0 = GRAIN
 const BEND_RANGE = 2, MAX_REC = 30, PAD_BASE = 36;   // PAD_BASE: note number of Axiom pad 1 (channel 10)
 
 function toNorm(p, v) {
@@ -359,6 +379,7 @@ function applyAll(vals, s) {
   for (const p of PARAMS) if (vals[p.id] != null) P[p.id] = Math.min(p.max, Math.max(p.min, vals[p.id]));
   P.start = Math.min(P.start, 1 - P.len);
   if (vals.mode != null) P.mode = vals.mode;
+  if (vals.keep != null) P.keep = vals.keep;
   PARAMS.forEach(p => applyFx(p.id));
   lockAll(); updateAll(); renderMode(); pushParams();
 }
@@ -368,7 +389,9 @@ function renderMode() {
   const b = $('bMode'); if (!b) return;
   b.textContent = P.mode ? 'Mode: LOOP' : 'Mode: GRAIN'; b.classList.toggle('on', !!P.mode);
   GRAIN_ONLY.forEach(id => ui[id] && ui[id].d.classList.toggle('na', !!P.mode));
+  const k = $('bKeep'); k.textContent = P.keep ? 'Time: FIXED' : 'Time: TAPE'; k.classList.toggle('on', !!P.keep); k.classList.toggle('na', !P.mode);
 }
+function setKeep(b) { P.keep = b ? 1 : 0; renderMode(); pushParams(); lastMsg = b ? 'LOOP keeps its length on every key (pitch-shifted)' : 'LOOP like tape: higher = faster'; }
 function setMode(m) { P.mode = m; renderMode(); pushParams(); lastMsg = m ? 'LOOP mode: each note plays the selection start → end, over and over' : 'GRAIN mode'; }
 function setSync(b) {
   sync = b; $('bSync').classList.toggle('on', b);
@@ -764,6 +787,7 @@ $('bHold').onclick = () => setHold(!hold);
 $('bPlay').onclick = togglePlay;
 $('bPanic').onclick = panic;
 $('bMode').onclick = () => setMode(P.mode ? 0 : 1);
+$('bKeep').onclick = () => setKeep(!P.keep);
 $('bReset').onclick = resetAll;
 $('bFull').onclick = toggleFull;
 $('selIn').onchange = () => { if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; } };

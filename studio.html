@@ -61,6 +61,7 @@
   .tlc.lv2{background:rgba(255,184,77,.14);border-color:rgba(255,184,77,.5);color:#ffb84d}
   #tlph{position:absolute;top:0;bottom:0;width:2px;background:#fff;box-shadow:0 0 8px #fff;pointer-events:none;display:none}
   .ctl.na{opacity:.3}
+  button.na{opacity:.35}
   a.sw{color:var(--dim);font-size:11px;text-decoration:none;border-bottom:1px dotted var(--dim)}
   #knobs{display:flex;gap:10px 12px;flex-wrap:wrap}
 </style>
@@ -99,7 +100,7 @@ keys A W S E D … play live on top · Axiom: ⏵ play · ⏹ stop · ⏺ rec ·
     <button id="bMuteRec" title="silence the speakers while recording, so the mic does not record the app itself (turn off if you use headphones)">🔇 while rec</button>
     <select id="selIn"><option value="">default input</option></select>
     <button id="bLoad">Load file…</button>
-    <button id="bMode" title="GRAIN = granular cloud · LOOP = plays the selection start → end, over and over (I)">Mode: LOOP</button>
+    <button id="bKeep" title="LOOP only — TAPE: higher keys play faster · FIXED: every key keeps the original length">Time: TAPE</button> <button id="bMode" title="GRAIN = granular cloud · LOOP = plays the selection start → end, over and over (I)">Mode: LOOP</button>
     <button id="bDetect" title="detect the pitch of the selected region so the sound plays in key">Detect root</button>
     <button id="rootDn">−</button><span id="rootLbl" style="font-size:11px;color:var(--dim)"></span><button id="rootUp">+</button>
     <input id="file" type="file" accept="audio/*" class="hidden">
@@ -119,7 +120,7 @@ class Granular extends AudioWorkletProcessor {
   constructor() {
     super();
     this.buf = null; this.len = 0;
-    this.p = { mode: 1, start: 0.3, len: 0.15, size: 0.08, density: 25, speed: 1, spread: 0.02, release: 0.8, gain: 0.7,
+    this.p = { mode: 1, keep: 0, start: 0.3, len: 0.15, size: 0.08, density: 25, speed: 1, spread: 0.02, release: 0.8, gain: 0.7,
                attack: 0.02, jitter: 0, reverse: 0, width: 0.5, root: 60, bend: 0,
                sync: false, period: 0, loop: 0, origin: 0 };
     this.q = []; this.voices = []; this.grains = []; this.maxGrains = 240; this.blocks = 0;
@@ -214,15 +215,33 @@ class Granular extends AudioWorkletProcessor {
       const rs = p.start * len, rlen = Math.max(256, p.len * len), xf = Math.min(rlen * 0.25, sr * 0.012), span = rlen - xf;
       const rev = p.reverse >= 0.5, g0 = p.gain * 0.7;
       const rd = x => { const q = rev ? rs + rlen - 1 - x : rs + x; if (q < 0 || q >= len - 1) return 0; const ip = q | 0, f = q - ip; return buf[ip] + (buf[ip + 1] - buf[ip]) * f; };
+      const wrap = x => x >= rlen ? xf + ((x - xf) % span) : x < 0 ? xf + span - ((xf - x) % span) : x;
+      const rdLoop = x => { x = wrap(x); let s = rd(x); if (x > span) { const t = (x - span) / xf; s = s * (1 - t) + rd(x - span) * t; } return s; };   // crossfaded loop point
       for (const v of this.voices) {
-        const rate = Math.pow(2, v.note < 0 ? 0 : (v.note - p.root) / 12) * bendF;   // pitch and speed change together
+        const rate = Math.pow(2, v.note < 0 ? 0 : (v.note - p.root) / 12) * bendF;
         const e0 = v.env0, de = (v.env1 - v.env0) / n, k = v.vel * g0;
-        let x = v.lp || 0; if (x >= rlen) x = xf + ((x - xf) % span);
-        for (let i = 0; i < n; i++) {
-          let s = rd(x);
-          if (x > span) { const t = (x - span) / xf; s = s * (1 - t) + rd(x - span) * t; }   // short crossfade at the loop point, no click
-          s *= k * (e0 + de * i); L[i] += s * 0.8; R[i] += s * 0.8;
-          x += rate; if (x >= rlen) x -= span;
+        let x = wrap(v.lp || 0);
+        if (!p.keep) {            // TAPE: pitch and speed change together
+          for (let i = 0; i < n; i++) {
+            const s = rdLoop(x) * k * (e0 + de * i); L[i] += s * 0.8; R[i] += s * 0.8;
+            x = wrap(x + rate);
+          }
+        } else {                  // KEEP TIME: the loop keeps its length; pitch is shifted with overlapping windows
+          const G = Math.max(256, Math.min(Math.round(sr * 0.07), Math.floor(rlen / 2))), hop = G >> 2, wk = (WIN - 1) / G;
+          const ws = v.ws || (v.ws = []);
+          const nrm = Math.abs(rate - 1) < 0.003 ? 0.5 : 0.68;   // 4 Hann windows sum to 2; shifted windows add up less coherently
+          if (v.hopT == null) v.hopT = 0;
+          for (let i = 0; i < n; i++) {
+            if (--v.hopT <= 0) { ws.push({ pos: x, age: 0 }); v.hopT = hop; }
+            let s = 0;
+            for (let j = ws.length - 1; j >= 0; j--) {
+              const w = ws[j];
+              s += rdLoop(w.pos + w.age * rate) * HANN[(w.age * wk) | 0];
+              if (++w.age >= G) ws.splice(j, 1);
+            }
+            s *= nrm * k * (e0 + de * i); L[i] += s * 0.8; R[i] += s * 0.8;
+            x = wrap(x + 1);
+          }
         }
         v.lp = x; v.ph = (rev ? rlen - x : x) / rlen;
       }
@@ -407,8 +426,8 @@ const KP = [
 ];
 const KM = Object.fromEntries(KP.map(p => [p.id, p]));
 const TRACK_DEF = [
-  { mode: 1, start: 0.35, len: 0.12, size: 0.28, density: 30, speed: 0.15, spread: 0.45, release: 1.6, jitter: 0.08, attack: 0.35, reverse: 0, width: 0.9, root: 60, gain: 0.55 },
-  { mode: 1, start: 0, len: 0.24, size: 0.09, density: 45, speed: 0.3,  spread: 0.04, release: 0.3, jitter: 0,    attack: 0.008, reverse: 0, width: 0.35, root: 60, gain: 0.6 },
+  { mode: 1, keep: 0, start: 0.35, len: 0.12, size: 0.28, density: 30, speed: 0.15, spread: 0.45, release: 1.6, jitter: 0.08, attack: 0.35, reverse: 0, width: 0.9, root: 60, gain: 0.55 },
+  { mode: 1, keep: 0, start: 0, len: 0.24, size: 0.09, density: 45, speed: 0.3,  spread: 0.04, release: 0.3, jitter: 0,    attack: 0.008, reverse: 0, width: 0.35, root: 60, gain: 0.6 },
 ];
 const tracks = [0, 1].map(i => ({ i, name: i ? 'LEAD' : 'PAD', P: { ...TRACK_DEF[i] }, sample: null, peaks: null, node: null, bus: null, viz: { g: new Float32Array(0), v: new Float32Array(0) } }));
 let cur = 0;
@@ -804,6 +823,7 @@ const GRAIN_ONLY = ['size', 'density', 'speed', 'spread', 'jitter'];
 function setMode(m) { T().P.mode = m; pushP(T()); renderTrackRow(); updAllKP(); lastMsg = `${T().name}: ` + (m ? 'LOOP mode — notes play the selection start → end' : 'GRAIN mode'); }
 function renderTrackRow() {
   $('bMode').textContent = T().P.mode ? 'Mode: LOOP' : 'Mode: GRAIN'; $('bMode').classList.toggle('on', !!T().P.mode);
+  $('bKeep').textContent = T().P.keep ? 'Time: FIXED' : 'Time: TAPE'; $('bKeep').classList.toggle('on', !!T().P.keep); $('bKeep').classList.toggle('na', !T().P.mode);
   document.querySelectorAll('.tbtn').forEach((b, i) => b.classList.toggle('on', i === cur));
   document.documentElement.style.setProperty('--acc', `rgb(${TCOL[cur]})`);
   $('rootLbl').textContent = 'root ' + noteName(T().P.root);
@@ -850,6 +870,7 @@ $('bRec').onclick = toggleRec; $('bLoad').onclick = () => $('file').click();
 $('file').onchange = e => e.target.files[0] && loadFile(e.target.files[0]);
 $('bDetect').onclick = detectRoot;
 $('bMode').onclick = () => setMode(T().P.mode ? 0 : 1);
+$('bKeep').onclick = () => { T().P.keep = T().P.keep ? 0 : 1; pushP(T()); renderTrackRow(); lastMsg = `${T().name}: ` + (T().P.keep ? 'LOOP keeps its length on every key' : 'LOOP like tape'); };
 $('rootDn').onclick = () => { T().P.root--; pushP(T()); renderTrackRow(); };
 $('rootUp').onclick = () => { T().P.root++; pushP(T()); renderTrackRow(); };
 $('selIn').onchange = () => { if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; } };
