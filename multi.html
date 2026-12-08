@@ -63,6 +63,12 @@ Axiom: ◀ ▶ track · ▲▼ knob page · ⏵ play track · ⏺ rec · ⏹ pan
   <div class="row"><span style="color:var(--dim);font-size:11px">track</span><span id="tracksel" style="display:flex;gap:4px"></span>
     <button id="bLearn" title="assign any controller button (e.g. EDIT) to switch tracks">Learn ⇄</button>
     <div class="sep"></div><a class="sw" href="./">← single-track version</a></div>
+  <div class="row" style="gap:8px">
+    <button id="bKeys" title="TRACK: keys play the selected track · SPLIT: zones of the keyboard play different tracks · LAYER: every key plays all tracks">Keys: TRACK</button>
+    <button id="bSplitLearn" class="hidden" title="press keys on your MIDI keyboard to set where each zone starts">Set split from keyboard</button>
+    <button id="bZoneAdd" class="hidden">+ zone</button><button id="bZoneDel" class="hidden">− zone</button>
+    <canvas id="kbd" style="flex:1;min-width:300px;height:46px;position:static;width:auto;cursor:pointer"></canvas>
+  </div>
   <div id="groups" style="display:flex;flex-direction:column;gap:6px"></div>
   <div class="row">
     <button id="bDemo">Demo</button>
@@ -116,13 +122,14 @@ class Granular extends AudioWorkletProcessor {
         for (const v of this.voices) v.ph = 0;
         break;
       case 'param': Object.assign(this.p, m.values); break;
-      case 'on': {
-        let v = this.voices.find(v => v.note === m.note && v.state !== 'r');
-        if (!v) { v = { note: m.note, env: 0, env0: 0, env1: 0, next: 0, ph: 0 }; this.voices.push(v); }
+      case 'on': {   // id identifies the voice (defaults to the note); note sets its pitch
+        const key = m.id ?? m.note;
+        let v = this.voices.find(v => v.key === key && v.state !== 'r');
+        if (!v) { v = { key, note: m.note, env: 0, env0: 0, env1: 0, next: 0, ph: 0 }; this.voices.push(v); }
         v.vel = m.vel; v.state = 'a';
         break;
       }
-      case 'off': for (const v of this.voices) if (v.note === m.note && v.state !== 'r') v.state = 'r'; break;
+      case 'off': { const key = m.id ?? m.note; for (const v of this.voices) if (v.key === key && v.state !== 'r') v.state = 'r'; break; }
       case 'panic': for (const v of this.voices) v.state = 'r'; break;
     }
   }
@@ -418,6 +425,7 @@ function setParam(id, v, t = T()) {
     if (id === 'bpm') { updateUI('density'); updateUI('speed'); updateUI('dtime'); }
   }
   applyFx(id, t);
+  if (id === 'root') autoShifts();
   if (p.g) tracks.forEach(pushParams); else pushParams(t);
 }
 function syncDerived(t) {
@@ -741,27 +749,152 @@ document.getElementById('bMuteRec').onclick = () => { muteRec = !muteRec; try { 
 renderMuteRec();
 const toggleRec = () => recording ? stopRec() : startRec().catch(e => { lastMsg = 'mic error: ' + e.message; });
 
-// ---------- notes (keys go to the current track; a held note stays on the track it started on) ----------
+// ---------- keys → tracks: TRACK (current track) · SPLIT (keyboard zones) · LAYER (all tracks at once) ----------
+const KEYS_KEY = 'collidoscope.multi.keys.v1';
+let keys = (() => { try { return JSON.parse(localStorage.getItem(KEYS_KEY)); } catch (e) { return null; } })()
+  || { mode: 'track', splits: [60], zones: [{ track: 0, shift: 0, auto: true }, { track: 1, shift: 0, auto: true }] };
+let kLo = 48, kHi = 84, learnSplit = -1;
+const noteRoutes = new Map();                    // played key → [{ t, n }] it was sent to
+const saveKeys = () => { try { localStorage.setItem(KEYS_KEY, JSON.stringify(keys)); } catch (e) { } };
+const zoneOf = note => { let z = 0; while (z < keys.splits.length && note >= keys.splits[z]) z++; return z; };
+function zoneRange(z) { return [z ? keys.splits[z - 1] : kLo, z < keys.splits.length ? keys.splits[z] - 1 : kHi]; }
+function autoShifts() {                          // each zone plays its track's sound around the original pitch
+  keys.zones.forEach((zn, z) => {
+    if (!zn.auto) return;
+    const [a, b] = zoneRange(z), root = tracks[zn.track].P.root;
+    zn.shift = 12 * Math.round((root - (a + b) / 2) / 12);
+  });
+}
+function routesFor(note) {
+  if (keys.mode === 'split') { const zn = keys.zones[zoneOf(note)]; return [{ t: zn.track, n: note + zn.shift }]; }
+  if (keys.mode === 'layer') { const ts = tracks.filter(t => t.sample); return (ts.length ? ts : [T()]).map(t => ({ t: t.i, n: note })); }
+  return [{ t: cur, n: note }];
+}
 function noteOn(note, vel) {
   if (!ctx) return;
-  const prev = noteTrack.get(note);
-  if (prev != null && prev !== cur) sendT(tracks[prev], { type: 'off', note });
-  down.add(note); held.delete(note); noteTrack.set(note, cur);
-  sendT(T(), { type: 'on', note, vel });
+  if (learnSplit >= 0) { setSplitFromKey(note); return; }
+  if (note < kLo) kLo = Math.floor(note / 12) * 12; if (note > kHi) kHi = Math.ceil((note + 1) / 12) * 12 - 1;
+  const prev = noteRoutes.get(note); if (prev) for (const r of prev) sendT(tracks[r.t], { type: 'off', id: 'k' + note });
+  const rs = routesFor(note);
+  down.add(note); held.delete(note); noteRoutes.set(note, rs);
+  for (const r of rs) sendT(tracks[r.t], { type: 'on', id: 'k' + note, note: r.n, vel });
+}
+function releaseKey(note) {
+  const rs = noteRoutes.get(note) || []; noteRoutes.delete(note);
+  for (const r of rs) sendT(tracks[r.t], { type: 'off', id: 'k' + note });
 }
 function noteOff(note) {
   down.delete(note);
   if (hold) { held.add(note); return; }
-  const t = tracks[noteTrack.get(note) ?? cur]; noteTrack.delete(note);
-  sendT(t, { type: 'off', note });
+  releaseKey(note);
 }
 function setHold(b) {
   hold = b; $('bHold').classList.toggle('on', b);
-  if (!b) {
-    for (const n of held) if (!down.has(n)) { sendT(tracks[noteTrack.get(n) ?? cur], { type: 'off', note: n }); noteTrack.delete(n); }
-    held.clear();
+  if (!b) { for (const n of held) if (!down.has(n)) releaseKey(n); held.clear(); }
+}
+function setKeysMode(m) {
+  keys.mode = m; saveKeys(); renderKeysUI();
+  lastMsg = m === 'split' ? 'SPLIT: each zone of the keyboard plays its own track — drag the dividers, click a zone label to change its track'
+    : m === 'layer' ? 'LAYER: every key plays all tracks that have a sound' : 'TRACK: keys play the selected track';
+}
+function setSplitFromKey(note) {
+  keys.splits[learnSplit] = note;
+  for (let i = learnSplit + 1; i < keys.splits.length; i++) if (keys.splits[i] <= keys.splits[i - 1]) keys.splits[i] = keys.splits[i - 1] + 1;
+  learnSplit++;
+  if (learnSplit >= keys.splits.length) { learnSplit = -1; lastMsg = 'split set'; } else lastMsg = `now press the first key of zone ${learnSplit + 2}`;
+  if (note < kLo) kLo = Math.floor(note / 12) * 12; if (note > kHi) kHi = Math.ceil((note + 1) / 12) * 12 - 1;
+  autoShifts(); saveKeys(); renderKeysUI();
+}
+function addZone() {
+  if (keys.zones.length >= NT) return;
+  let bz = 0, bw = -1; keys.zones.forEach((_, z) => { const [a, b] = zoneRange(z); if (b - a > bw) { bw = b - a; bz = z; } });
+  const [a, b] = zoneRange(bz), mid = Math.round((a + b + 1) / 2);
+  keys.splits.splice(bz, 0, mid); keys.splits.sort((x, y) => x - y);
+  const used = new Set(keys.zones.map(z => z.track)); let nt = 0; while (used.has(nt) && nt < NT - 1) nt++;
+  keys.zones.splice(bz + 1, 0, { track: nt, shift: 0, auto: true });
+  autoShifts(); saveKeys(); renderKeysUI();
+}
+function removeZone() {
+  if (keys.zones.length <= 2) return;
+  keys.zones.pop(); keys.splits.pop(); autoShifts(); saveKeys(); renderKeysUI();
+}
+function renderKeysUI() {
+  $('bKeys').textContent = 'Keys: ' + keys.mode.toUpperCase();
+  $('bKeys').classList.toggle('on', keys.mode !== 'track');
+  const sp = keys.mode === 'split';
+  ['bSplitLearn', 'bZoneAdd', 'bZoneDel'].forEach(id => $(id).classList.toggle('hidden', !sp));
+  $('bSplitLearn').classList.toggle('on', learnSplit >= 0);
+  $('bSplitLearn').textContent = learnSplit >= 0 ? `press first key of zone ${learnSplit + 2}…` : 'Set split from keyboard';
+}
+
+// the keyboard strip: zones in track colours, pressed keys light up, dividers can be dragged
+const kc = $('kbd'), kg = kc.getContext('2d');
+const isBlack = n => [1, 3, 6, 8, 10].includes(((n % 12) + 12) % 12);
+let kDrag = null, kHits = [];
+function keyX(n) {                               // x of a key's left edge on the strip (white keys equal width)
+  const W = kc.width; let whites = 0; for (let m = kLo; m <= kHi; m++) if (!isBlack(m)) whites++;
+  const ww = W / whites; let x = 0; for (let m = kLo; m < n; m++) if (!isBlack(m)) x += ww;
+  return isBlack(n) ? x - ww * 0.3 : x;
+}
+function noteAtX(px) { let best = kLo, bd = 1e9; for (let m = kLo; m <= kHi + 1; m++) { const d = Math.abs(keyX(m) - px); if (d < bd) { bd = d; best = m; } } return best; }
+function drawKeys() {
+  const r = kc.getBoundingClientRect(), W = Math.round(r.width * dpr), H = Math.round(r.height * dpr);
+  if (!W) return;
+  if (kc.width !== W || kc.height !== H) { kc.width = W; kc.height = H; }
+  kg.clearRect(0, 0, W, H);
+  const top = 16 * dpr, kh = H - top, ww = (() => { let w = 0; for (let m = kLo; m <= kHi; m++) if (!isBlack(m)) w++; return W / w; })();
+  const colorOf = n => keys.mode === 'split' ? TCOL[keys.zones[zoneOf(n)].track] : keys.mode === 'layer' ? null : TCOL[cur];
+  const lit = new Map(); for (const [n, rs] of noteRoutes) lit.set(n, rs.map(x => TCOL[x.t]));
+  for (const black of [false, true]) for (let n = kLo; n <= kHi; n++) {
+    if (isBlack(n) !== black) continue;
+    const x = keyX(n), w = black ? ww * 0.6 : ww - dpr, h = black ? kh * 0.6 : kh, c = colorOf(n), on = lit.get(n);
+    kg.fillStyle = black ? '#05060a' : '#2a3040'; kg.fillRect(x, top, w, h);
+    if (keys.mode === 'layer') {
+      const ts = tracks.filter(t => t.sample); ts.forEach((t, k) => { kg.fillStyle = `rgba(${TCOL[t.i]},${black ? 0.35 : 0.2})`; kg.fillRect(x, top + h - (k + 1) * 4 * dpr, w, 4 * dpr); });
+    } else { kg.fillStyle = `rgba(${c},${black ? 0.3 : 0.22})`; kg.fillRect(x, top, w, h); }
+    if (on) on.forEach((cc, k) => { kg.fillStyle = `rgba(${cc},0.95)`; kg.fillRect(x + k * w / on.length, top, w / on.length, h); });
+    if (!black && n % 12 === 0) { kg.fillStyle = '#6b7280'; kg.font = `${9 * dpr}px ui-monospace,Menlo,monospace`; kg.fillText(noteName(n), x + 2 * dpr, top + kh - 4 * dpr); }
+  }
+  kHits = [];
+  if (keys.mode === 'split') {
+    keys.splits.forEach((s, i) => {
+      const x = keyX(s);
+      kg.fillStyle = '#fff'; kg.fillRect(x - dpr, 0, 2 * dpr, H);
+      kg.beginPath(); kg.arc(x, 7 * dpr, 5 * dpr, 0, Math.PI * 2); kg.fill();
+      kHits.push({ kind: 'split', i, x0: x - 8 * dpr, x1: x + 8 * dpr });
+    });
+    keys.zones.forEach((zn, z) => {
+      const [a, b] = zoneRange(z), x0 = keyX(a) + 8 * dpr, c = TCOL[zn.track];
+      kg.font = `600 ${10 * dpr}px ui-monospace,Menlo,monospace`;
+      const lab = `T${zn.track + 1} ▾`, oct = `${zn.shift >= 0 ? '+' : ''}${zn.shift / 12} oct`;
+      kg.fillStyle = `rgb(${c})`; kg.fillText(lab, x0, 11 * dpr);
+      const lw = kg.measureText(lab).width;
+      kHits.push({ kind: 'track', z, x0: x0 - 4 * dpr, x1: x0 + lw + 4 * dpr });
+      kg.fillStyle = '#9aa1ad'; const mx = x0 + lw + 10 * dpr;
+      kg.fillText('−', mx, 11 * dpr); kg.fillText(oct, mx + 12 * dpr, 11 * dpr);
+      const ow = kg.measureText(oct).width; kg.fillText('+', mx + 16 * dpr + ow, 11 * dpr);
+      kHits.push({ kind: 'oct', z, d: -12, x0: mx - 4 * dpr, x1: mx + 9 * dpr });
+      kHits.push({ kind: 'oct', z, d: 12, x0: mx + 12 * dpr + ow, x1: mx + 26 * dpr + ow });
+    });
   }
 }
+kc.addEventListener('pointerdown', e => {
+  const r = kc.getBoundingClientRect(), x = (e.clientX - r.left) * dpr, y = (e.clientY - r.top) * dpr;
+  const hit = kHits.find(h => x >= h.x0 && x <= h.x1 && (h.kind === 'split' || y < 16 * dpr));
+  if (hit && hit.kind === 'split') { kDrag = hit.i; kc.setPointerCapture(e.pointerId); return; }
+  if (hit && hit.kind === 'track') { const zn = keys.zones[hit.z]; zn.track = (zn.track + 1) % NT; zn.auto = true; autoShifts(); saveKeys(); setTrack(zn.track); return; }
+  if (hit && hit.kind === 'oct') { const zn = keys.zones[hit.z]; zn.shift = Math.max(-48, Math.min(48, zn.shift + hit.d)); zn.auto = false; saveKeys(); return; }
+  if (keys.mode === 'split') setTrack(keys.zones[zoneOf(noteAtX(x))].track);   // clicking a zone selects its track for the knobs
+});
+kc.addEventListener('pointermove', e => {
+  if (kDrag == null) return;
+  const r = kc.getBoundingClientRect(), n = noteAtX((e.clientX - r.left) * dpr);
+  const lo = kDrag ? keys.splits[kDrag - 1] + 1 : kLo + 1, hi = kDrag < keys.splits.length - 1 ? keys.splits[kDrag + 1] - 1 : kHi;
+  keys.splits[kDrag] = Math.max(lo, Math.min(hi, n)); autoShifts();
+});
+kc.addEventListener('pointerup', () => { if (kDrag != null) { kDrag = null; saveKeys(); } });
+function keysLoop() { requestAnimationFrame(keysLoop); drawKeys(); }
+requestAnimationFrame(keysLoop);   // first frame after the whole script (and dpr) is ready
 // ▶ Play: latched voice at the original pitch, on the current track only
 function setPlaying(t, b) {
   if (!ctx || t.playing === b) return;
@@ -772,7 +905,7 @@ function setPlaying(t, b) {
 }
 const togglePlay = () => setPlaying(T(), !T().playing);
 function panic() {   // stops everything, on every track
-  down.clear(); held.clear(); noteTrack.clear();
+  down.clear(); held.clear(); noteRoutes.clear();
   tracks.forEach(t => { t.playing = false; sendT(t, { type: 'panic' }); });
   setHold(false); renderTrackUI();
 }
@@ -826,7 +959,7 @@ function onMidi(e) {
   } else if (t === 0x80 || t === 0x90) { if (ch !== 10) noteOff(d1); }
   else if (t === 0xE0) {
     bend = ((d1 | (d2 << 7)) - 8192) / 8192 * BEND_RANGE;
-    sendT(T(), { type: 'param', values: { bend } }); lastMsg = `bend ${bend.toFixed(2)}st`;
+    (keys.mode === 'track' ? [T()] : tracks).forEach(t => sendT(t, { type: 'param', values: { bend } })); lastMsg = `bend ${bend.toFixed(2)}st`;
   } else if (t === 0xB0) {
     lastMsg = `CC ${d1}=${d2} ch${ch}`;
     const rising = d2 >= 64 && !(ccPrev[d1] >= 64); ccPrev[d1] = d2;
@@ -1040,6 +1173,10 @@ function hud() {
     `tempo  <b>${G.bpm.toFixed(1)} bpm</b> (${tempoSrc})  sync <b>${sync ? 'ON' : 'off'}</b>  hold <b>${hold ? 'ON' : 'off'}</b>  oct <b>${octave >= 0 ? '+' : ''}${octave / 12}</b>  grains <b>${grains}</b>  latency <b>${ctx ? lat.toFixed(1) + 'ms' : '—'}</b>` +
     (recording ? `\n<span class="r">● REC → T${recTrack + 1}  ${(ctx.currentTime - recT0).toFixed(1)}s / ${MAX_REC}s</span>` : '');
 }
+$('bKeys').onclick = () => setKeysMode(keys.mode === 'track' ? 'split' : keys.mode === 'split' ? 'layer' : 'track');
+$('bSplitLearn').onclick = () => { learnSplit = learnSplit >= 0 ? -1 : 0; lastMsg = learnSplit >= 0 ? 'press the first key of zone 2 on your keyboard' : 'split learn cancelled'; renderKeysUI(); };
+$('bZoneAdd').onclick = addZone; $('bZoneDel').onclick = removeZone;
+autoShifts(); renderKeysUI();
 setPage(0); renderSlots(); renderTrackUI(); frame();
 </script>
 </body>
