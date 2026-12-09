@@ -99,6 +99,7 @@ keys A W S E D … play live on top · Axiom: ⏵ play · ⏹ stop · ⏺ rec ·
     <button id="bRec" class="rec">● Rec</button>
     <button id="bMuteRec" title="silence the speakers while recording, so the mic does not record the app itself (turn off if you use headphones)">🔇 while rec</button>
     <select id="selIn"><option value="">default input</option></select>
+    <span id="ctlSlot" title="MIDI controller layout"></span>
     <button id="bLoad">Load file…</button>
     <button id="bKeep" title="LOOP only — TAPE: higher keys play faster · FIXED: every key keeps the original length">Time: TAPE</button> <button id="bMode" title="GRAIN = granular cloud · LOOP = plays the selection start → end, over and over (I)">Mode: LOOP</button>
     <button id="bDetect" title="detect the pitch of the selected region so the sound plays in key">Detect root</button>
@@ -289,6 +290,7 @@ class Tap2 extends AudioWorkletProcessor {   // interleaved stereo capture of th
 registerProcessor('tap2', Tap2);
 </script>
 
+<script src="controller.js"></script>
 <script>
 'use strict';
 // ================= COLLIDOSCOPE · STUDIO — a generated, editable full song =================
@@ -784,6 +786,9 @@ addEventListener('keydown', claimMidi, true);
 claimMidi();
 function onMidi(e) {
   if (!midiActive) return;
+  for (const d of window.ColliMap ? ColliMap.translate(e.data) : [e.data]) onMidiCanon({ data: d, timeStamp: e.timeStamp });
+}
+function onMidiCanon(e) {
   const s = e.data[0]; if (s >= 0xF0) return;
   const d1 = e.data[1], d2 = e.data[2] || 0, t = s & 0xf0, ch = (s & 15) + 1;
   if (t === 0x90 && d2 > 0 && ch !== 10) liveOn(d1, d2 / 127);

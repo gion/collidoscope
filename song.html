@@ -102,6 +102,7 @@ Axiom: ⏵ song play/stop · ◀ ▶ track · ▲▼ knob page · ⏺ rec · ⏹
     <button id="bRec" class="rec">● Rec</button>
     <button id="bMuteRec" title="silence the speakers while recording, so the mic does not record the app itself (turn off if you use headphones)">🔇 while rec</button>
     <select id="selIn"><option value="">default input</option></select>
+    <span id="ctlSlot" title="MIDI controller layout"></span>
     <button id="bDetect" title="detect pitch of the selected region and set Root">Detect root</button>
     <button id="bCut" title="keep only the selected region as the track's sample (C)">✂ Cut</button>
     <button id="bUndo" title="undo the last cut on this track (Backspace)">Undo cut</button>
@@ -290,6 +291,7 @@ class Recorder extends AudioWorkletProcessor {
 registerProcessor('recorder', Recorder);
 </script>
 
+<script src="controller.js"></script>
 <script>
 'use strict';
 // ================= COLLIDOSCOPE · MULTITRACK =================
@@ -836,6 +838,9 @@ addEventListener('keydown', claimMidi, true);
 claimMidi();
 function onMidi(e) {
   if (!midiActive) return;
+  for (const d of window.ColliMap ? ColliMap.translate(e.data) : [e.data]) onMidiCanon({ data: d, timeStamp: e.timeStamp });
+}
+function onMidiCanon(e) {
   const s = e.data[0];
   if (s >= 0xF0) {
     if (s === 0xF8) onClock(e);
